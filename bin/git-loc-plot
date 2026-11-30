@@ -112,9 +112,10 @@ generate_plot() {
   set output ARG2
   set datafile separator comma
 
-  set title "Total lines of code in ".ARG3 noenhanced
-  set xlabel "Date"
-  set ylabel "Number of lines"
+  set locale "nl_NL"
+  set title "Aantal regels code in ".ARG3 noenhanced
+  set xlabel "Datum"
+  set ylabel "Aantal regels"
 
   set key off
   set grid
