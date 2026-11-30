@@ -3,7 +3,7 @@ set -euo pipefail
 
 main() {
   local repo_dir repo_root repo_name csv_out png_out commit_count
-  local output_dir=""
+  local output_dir="" start_date=""
 
   local -a positional_args=()
   while [[ $# -gt 0 ]]; do
@@ -11,6 +11,11 @@ main() {
       -O|--output)
         require_nonempty_option_value "$@"
         output_dir="$2"
+        shift 2
+        ;;
+      -s|--start-date)
+        require_nonempty_option_value "$@"
+        start_date="$2"
         shift 2
         ;;
       -h|--help)
@@ -69,7 +74,7 @@ main() {
     generate_csv "$repo_root" "$csv_out"
   fi
 
-  generate_plot "$csv_out" "$png_out" "$repo_name"
+  generate_plot "$csv_out" "$png_out" "$repo_name" "$start_date"
 }
 
 generate_csv() (
@@ -100,9 +105,9 @@ generate_csv() (
 )
 
 generate_plot() {
-  local csv_out="$1" png_out="$2" repo_name="$3"
+  local csv_out="$1" png_out="$2" repo_name="$3" start_date="$4"
 
-  gnuplot -c /dev/stdin "$csv_out" "$png_out" "$repo_name" <<'EOF'
+  gnuplot -c /dev/stdin "$csv_out" "$png_out" "$repo_name" "$start_date" <<'EOF'
   set terminal pngcairo size 1600,800 enhanced font "Sans, 16"
   set output ARG2
   set datafile separator comma
@@ -118,6 +123,7 @@ generate_plot() {
   set xdata time
   set timefmt "%s"
   set format x "%b '%y"
+  if (strlen(ARG4) > 0) set xrange [strptime("%Y-%m-%d", ARG4):*]
 
   # Start Y-axis at 0 for accurate scale
   set yrange [0:*]
@@ -136,6 +142,8 @@ usage() {
   echo "  REPO_DIR      Git repository directory (default: current directory)."
   echo "  -O, --output DIR"
   echo "                Write CSV and PNG files to DIR (default: current directory)."
+  echo "  -s, --start-date YYYY-MM-DD"
+  echo "                Set the start of the x-axis (default: automatic)."
   echo "  -h, --help    Show this help message."
   echo
   echo "An existing CSV is reused; delete it to regenerate the history."
