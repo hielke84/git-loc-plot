@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+main() {
+  local repo_dir repo_root repo_name csv_out png_out commit_count
+  local output_dir=""
+
+  local -a positional_args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -O|--output)
+        require_nonempty_option_value "$@"
+        output_dir="$2"
+        shift 2
+        ;;
+      -h|--help)
+        usage
+        return 0
+        ;;
+      --)
+        shift
+        positional_args+=("$@")
+        break
+        ;;
+      -*)
+        die "Unknown option $1"
+        ;;
+      *)
+        positional_args+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  [[ ${#positional_args[@]} -le 1 ]] || {
+    usage >&2
+    die "Expected at most 1 REPO_DIR argument"
+  }
+
+  if [[ ${#positional_args[@]} -eq 1 ]]; then
+    repo_dir="${positional_args[0]}"
+  else
+    repo_dir="."
+  fi
+  [[ -d "$repo_dir" ]] || die "Directory not found: $repo_dir"
+
+  repo_root=$(git -C "$repo_dir" rev-parse --show-toplevel) || die "Not a Git working tree: $repo_dir"
+  repo_name=$(basename "$repo_root")
+
+  git -C "$repo_root" rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null \
+    || die "Repository must have at least two commits reachable from HEAD: $repo_dir"
+  commit_count=$(git -C "$repo_root" rev-list --count --max-count=2 HEAD) \
+    || die "Unable to read commit history: $repo_dir"
+  [[ "$commit_count" -ge 2 ]] \
+    || die "Repository must have at least two commits reachable from HEAD: $repo_dir"
+
+  csv_out="${repo_name}_loc.csv"
+  png_out="${repo_name}_loc.png"
+  if [[ -n "$output_dir" ]]; then
+    [[ -d "$output_dir" ]] || die "Directory not found: $output_dir"
+    csv_out="${output_dir%/}/$csv_out"
+    png_out="${output_dir%/}/$png_out"
+  fi
+
+  if [[ -e "$csv_out" || -L "$csv_out" ]]; then
+    [[ -f "$csv_out" && -r "$csv_out" ]] || die "CSV is not a readable file: $csv_out"
+    echo "Using existing CSV: $csv_out"
+  else
+    generate_csv "$repo_root" "$csv_out"
+  fi
+
+  generate_plot "$csv_out" "$png_out" "$repo_name"
+}
+
+generate_csv() (
+  local repo_root="$1" csv_out="$2" commit timestamp total_lines
+  local temp_csv
+  temp_csv=$(mktemp "${csv_out}.tmp.XXXXXX")
+  trap 'rm -f -- "$temp_csv"' EXIT
+
+  echo "commit,timestamp,total_lines" > "$temp_csv"
+
+  git -C "$repo_root" rev-list --reverse HEAD | while read -r commit; do
+    # Use %ct (Unix epoch seconds) so gnuplot can parse time cleanly across timezones
+    timestamp=$(git -C "$repo_root" show -s --format=%ct "$commit")
+
+    total_lines=$(git -C "$repo_root" ls-tree -r --full-tree "$commit" \
+      | awk '{print $3}' \
+      | git -C "$repo_root" cat-file --batch-check="%(objecttype) %(objectname)" \
+      | awk '$1 == "blob" {print $2}' \
+      | git -C "$repo_root" cat-file --batch \
+      | wc -l)
+
+    echo "$commit,$timestamp,$total_lines" >> "$temp_csv"
+  done
+
+  ln "$temp_csv" "$csv_out"
+
+  echo "CSV saved to $csv_out"
+)
+
+generate_plot() {
+  local csv_out="$1" png_out="$2" repo_name="$3"
+
+  gnuplot -c /dev/stdin "$csv_out" "$png_out" "$repo_name" <<'EOF'
+  set terminal pngcairo size 1600,800 enhanced font "Sans, 16"
+  set output ARG2
+  set datafile separator comma
+
+  set title "Total lines of code in ".ARG3 noenhanced
+  set xlabel "Date"
+  set ylabel "Number of lines"
+
+  set key off
+  set grid
+
+  # Parse Unix epoch seconds from column 2
+  set xdata time
+  set timefmt "%s"
+  set format x "%b '%y"
+
+  # Start Y-axis at 0 for accurate scale
+  set yrange [0:*]
+
+  plot ARG1 every ::1 using 2:3 with steps
+EOF
+
+  echo "Plot saved to $png_out"
+}
+
+usage() {
+  echo "Plots the total lines of code in a Git repository's history."
+  echo
+  echo "Usage: $(basename "$0") [OPTIONS] [REPO_DIR]"
+  echo
+  echo "  REPO_DIR      Git repository directory (default: current directory)."
+  echo "  -O, --output DIR"
+  echo "                Write CSV and PNG files to DIR (default: current directory)."
+  echo "  -h, --help    Show this help message."
+  echo
+  echo "An existing CSV is reused; delete it to regenerate the history."
+  echo "The repository must have at least two commits reachable from HEAD."
+}
+
+die() {
+  echo "Error: $*" >&2
+  exit 1
+}
+
+require_nonempty_option_value() {
+  [[ $# -ge 2 && -n "$2" ]] || die "Missing value for $1"
+}
+
+require_command() {
+  local cmd="$1"
+  command -v "$cmd" >/dev/null 2>&1 || die "$cmd is not installed"
+}
+
+require_command git
+require_command awk
+require_command gnuplot
+
+main "$@"
