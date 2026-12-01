@@ -119,6 +119,11 @@ generate_plot() {
   set key off
   set grid
 
+  set lmargin 12
+  set rmargin 6
+  set tmargin 4
+  set bmargin 4
+
   # Parse Unix epoch seconds from column 2
   set xdata time
   set timefmt "%s"
