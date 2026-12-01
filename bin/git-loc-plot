@@ -127,13 +127,24 @@ generate_plot() {
   # Parse Unix epoch seconds from column 2
   set xdata time
   set timefmt "%s"
-  set format x "%b '%y"
   if (strlen(ARG4) > 0) set xrange [strptime("%Y-%m-%d", ARG4):*]
 
-  # Start Y-axis at 0 for accurate scale
+  # Start y-axis at 0 for accurate scale
   set yrange [0:*]
 
   plot ARG1 every ::1 using 2:3 with steps
+
+  # Set x-axis labels based on the span of the data
+  span = GPVAL_X_MAX - GPVAL_X_MIN
+  if (span < 7*30*24*60*60) {
+    set format x "%Y-%m-%d"
+  } else if (span < 7*366*24*60*60) {
+    set format x "%Y-%m"
+  } else {
+    set format x "%Y"
+  }
+  set output ARG2
+  replot
 EOF
 
   echo "Plot saved to $png_out"
